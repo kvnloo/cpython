@@ -1,0 +1,5 @@
+Fix poor multi-threaded scaling in the :term:`free-threaded <free threading>`
+build when several threads use a module-level :class:`frozenset` whose items
+are all untracked by the garbage collector. Such frozensets are now tracked
+again, and use deferred reference counting, once they are specialized for use
+by another thread.

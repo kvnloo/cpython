@@ -398,13 +398,25 @@ static uint32_t function_get_version(PyObject *o, int opcode);
 static void
 maybe_enable_deferred_ref_count(PyObject *op)
 {
-    if (!_Py_IsOwnedByCurrentThread(op) && _PyObject_GC_IS_TRACKED(op)) {
-        // For module level variables that are heavily used from multiple
-        // threads, deferred reference counting provides good scaling
-        // benefits.  The downside is that the object will only be deallocated
-        // by a GC run.
-        PyUnstable_Object_EnableDeferredRefcount(op);
+    if (_Py_IsOwnedByCurrentThread(op)) {
+        return;
     }
+    if (!_PyObject_GC_IS_TRACKED(op)) {
+        // Deferred reference counting needs the GC to see the object,
+        // otherwise nothing ever frees it.  Frozensets are left untracked
+        // as an optimization when they only hold untracked items (gh-140232).
+        // They are immutable, so tracking them here is always safe.  The
+        // bit is set idempotently, so racing specializers are fine.
+        if (!PyFrozenSet_CheckExact(op)) {
+            return;
+        }
+        _PyObject_SET_GC_BITS(op, _PyGC_BITS_TRACKED);
+    }
+    // For module level variables that are heavily used from multiple
+    // threads, deferred reference counting provides good scaling
+    // benefits.  The downside is that the object will only be deallocated
+    // by a GC run.
+    PyUnstable_Object_EnableDeferredRefcount(op);
 }
 #endif
 

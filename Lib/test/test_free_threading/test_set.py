@@ -1,6 +1,9 @@
+import gc
 import unittest
+import weakref
 from threading import Thread, Barrier, Event
-from test.support import threading_helper
+from test.support import Py_GIL_DISABLED, gc_collect, threading_helper
+from test.support import import_helper
 
 
 class TestSetRepr(unittest.TestCase):
@@ -31,6 +34,33 @@ class TestSetRepr(unittest.TestCase):
 
             for set_repr in set_reprs:
                 self.assertIn(set_repr, ("set()", "{1, 2, 3, 4, 5, 6, 7, 8}"))
+
+
+@unittest.skipUnless(Py_GIL_DISABLED, "needs a free-threaded build")
+class TestFrozenSetDeferredRefcount(unittest.TestCase):
+    def test_untracked_module_global(self):
+        # gh-163216: a shared frozenset of atomic items is left untracked by
+        # the GC, but must still get deferred reference counting once other
+        # threads use it, and must still be freed by the GC.
+        _testinternalcapi = import_helper.import_module("_testinternalcapi")
+        ns = {}
+        exec("def lookup(n):\n"
+             "    for _ in range(n):\n"
+             "        'a' in FS\n", ns)
+        ns["FS"] = frozenset(str(i) for i in range(5))
+        fs = ns["FS"]
+        self.assertFalse(gc.is_tracked(fs))
+        ref = weakref.ref(fs)
+
+        t = Thread(target=ns["lookup"], args=(10_000,))
+        with threading_helper.start_threads([t]):
+            pass
+        self.assertTrue(gc.is_tracked(fs))
+        self.assertTrue(_testinternalcapi.has_deferred_refcount(fs))
+
+        del ns, fs
+        gc_collect()
+        self.assertIsNone(ref())
 
 
 class RaceTestBase:
